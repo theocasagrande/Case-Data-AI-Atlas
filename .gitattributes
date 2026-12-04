@@ -1,0 +1,5 @@
+# Todo arquivo de texto fica com fim de linha LF, inclusive no Windows.
+# Os serviços rodam em containers Linux, e um script com CRLF quebra lá dentro.
+* text=auto eol=lf
+*.png binary
+*.pdf binary

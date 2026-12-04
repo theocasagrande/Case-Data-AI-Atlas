@@ -1,0 +1,13 @@
+# Rust: saída da compilação
+/target/
+
+# Segredos: a chave da OpenRouter fica só no .env local (o modelo de arquivo é o .env.example)
+.env
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Saídas locais
+*.log
