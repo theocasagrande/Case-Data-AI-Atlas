@@ -1,3 +1,19 @@
 [workspace]
 resolver = "3"
 members = ["agente", "busca", "telemetria"]
+
+# Versões das dependências usadas por mais de um projeto, num lugar só.
+# As bibliotecas do OpenTelemetry precisam andar juntas: 0.33 do opentelemetry com 0.34 do tracing-opentelemetry.
+[workspace.dependencies]
+opentelemetry = "0.33"
+opentelemetry_sdk = "0.33"
+opentelemetry-otlp = "0.33"
+opentelemetry-http = "0.33"
+opentelemetry-appender-tracing = "0.33"
+tracing = "0.1"
+tracing-opentelemetry = "0.34"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1", features = ["full"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+axum = "0.8"

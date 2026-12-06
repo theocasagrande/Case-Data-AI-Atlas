@@ -1,0 +1,18 @@
+model
+  schema 1.1
+
+# Uma pessoa que usa o CRM.
+type usuario
+
+# Um time. Os membros são usuários.
+type time
+  relations
+    define membro: [usuario]
+
+# Um registro do CRM (empresa, contato ou negócio).
+# Quem pode ler: qualquer usuário, se o registro for público (usuario:*),
+# ou os membros do time dono do registro.
+type registro
+  relations
+    define time_dono: [time]
+    define leitor: [usuario:*] or membro from time_dono

@@ -1,0 +1,7 @@
+# O build só precisa do código Rust. Tudo o mais fica de fora (inclusive o .env com a chave).
+*
+!Cargo.toml
+!Cargo.lock
+!agente/
+!busca/
+!telemetria/

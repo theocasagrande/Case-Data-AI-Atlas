@@ -1,0 +1,38 @@
+{
+  "schema_version": "1.1",
+  "type_definitions": [
+    { "type": "usuario" },
+    {
+      "type": "time",
+      "relations": { "membro": { "this": {} } },
+      "metadata": {
+        "relations": { "membro": { "directly_related_user_types": [{ "type": "usuario" }] } }
+      }
+    },
+    {
+      "type": "registro",
+      "relations": {
+        "time_dono": { "this": {} },
+        "leitor": {
+          "union": {
+            "child": [
+              { "this": {} },
+              {
+                "tupleToUserset": {
+                  "tupleset": { "object": "", "relation": "time_dono" },
+                  "computedUserset": { "object": "", "relation": "membro" }
+                }
+              }
+            ]
+          }
+        }
+      },
+      "metadata": {
+        "relations": {
+          "time_dono": { "directly_related_user_types": [{ "type": "time" }] },
+          "leitor": { "directly_related_user_types": [{ "type": "usuario", "wildcard": {} }] }
+        }
+      }
+    }
+  ]
+}
