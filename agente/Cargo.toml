@@ -4,3 +4,16 @@ version = "0.1.0"
 edition = "2024"
 
 [dependencies]
+telemetria = { path = "../telemetria" }
+opentelemetry.workspace = true
+tracing.workspace = true
+tracing-opentelemetry.workspace = true
+tokio.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+axum.workspace = true
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres"] }
+# A OpenRouter é HTTPS: aqui o reqwest precisa de TLS (rustls, sem depender do OpenSSL do sistema).
+reqwest = { version = "0.13", default-features = false, features = ["json", "rustls"] }
+# Para o pseudônimo do usuário (hash com sal).
+sha2 = "0.11"

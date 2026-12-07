@@ -8,6 +8,12 @@ services:
       - "3000:3000" # Grafana
       - "4317:4317" # OTLP por gRPC (usado pelo OpenFGA)
       - "4318:4318" # OTLP por HTTP (usado pelos nossos serviços)
+    volumes:
+      # O painel do case (grafana/paineis/agente.json) aparece em Dashboards.
+      - ./grafana/provisionamento.yaml:/otel-lgtm/grafana/conf/provisioning/dashboards/case-atlas.yaml:ro
+      - ./grafana/paineis:/case-atlas/paineis:ro
+      # Os alertas A1 a A4 (grafana/alertas.yaml) aparecem em Alerting → Alert rules.
+      - ./grafana/alertas.yaml:/otel-lgtm/grafana/conf/provisioning/alerting/case-atlas.yaml:ro
 
   # Banco dos registros do CRM.
   postgres:
@@ -69,3 +75,37 @@ services:
         condition: service_completed_successfully
       lgtm:
         condition: service_started
+
+  # O agente (Rust): recebe a pergunta, chama o modelo pela OpenRouter e usa a busca como ferramenta.
+  agente:
+    build: .
+    command: agente
+    environment:
+      # A chave e o modelo vêm do arquivo .env (que nunca vai para o Git).
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      MODELO: ${MODELO:-openai/gpt-4o-mini}
+      MAX_VOLTAS: "6"
+      MAX_TENTATIVAS: "4"
+      # A melhoria (respostas curtas + teto de tokens de saída). Para reproduzir o "antes":
+      # RESPOSTAS_ENXUTAS=0 MAX_TOKENS_RESPOSTA=0 docker compose up -d agente
+      RESPOSTAS_ENXUTAS: ${RESPOSTAS_ENXUTAS:-1}
+      MAX_TOKENS_RESPOSTA: ${MAX_TOKENS_RESPOSTA:-400}
+      SAL_PSEUDONIMO: ${SAL_PSEUDONIMO:-sal-local-do-case}
+      BUSCA_URL: http://busca:8081
+      DATABASE_URL: postgresql://crm:crm@postgres:5432/crm
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://lgtm:4318
+    ports:
+      - "8082:8082"
+    depends_on:
+      busca:
+        condition: service_started
+
+  # Scripts de carga e de análise (Python). Não sobem com o "up": rodam com "docker compose run --rm scripts ...".
+  scripts:
+    build: ./scripts
+    profiles: ["scripts"]
+    environment:
+      AGENTE_URL: http://agente:8082
+      TEMPO_URL: http://lgtm:3200
+    volumes:
+      - ./resultados:/resultados

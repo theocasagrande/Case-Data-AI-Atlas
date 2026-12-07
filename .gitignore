@@ -11,3 +11,6 @@ __pycache__/
 
 # Saídas locais
 *.log
+
+# A mini carga da demonstração é refeita a cada ensaio: não entra no repositório.
+resultados/demo*

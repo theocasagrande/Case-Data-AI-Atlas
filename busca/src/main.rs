@@ -6,13 +6,14 @@
 //!   └─ checagem          uma por candidato: "este usuário pode ver este registro?" (OpenFGA)
 
 use std::env;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use opentelemetry::global;
+use opentelemetry::metrics::{Counter, Histogram};
+use opentelemetry::{KeyValue, global};
 use serde::{Deserialize, Serialize};
 use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
 use sqlx::{QueryBuilder, Row};
@@ -57,10 +58,40 @@ struct App {
     openfga_url: String,
     store_id: String,
     max_candidatos: i64,
+    metricas: Metricas,
+}
+
+/// As métricas da busca. Poucos rótulos de propósito: cada combinação de rótulos vira uma série no Prometheus.
+#[derive(Clone)]
+struct Metricas {
+    /// Quanto tempo cada busca levou, em segundos.
+    duracao: Histogram<f64>,
+    /// Quantas checagens de permissão, por decisão (permitido, negado, erro).
+    checagens: Counter<u64>,
+}
+
+impl Metricas {
+    fn new() -> Self {
+        let medidor = global::meter("busca");
+        Metricas {
+            duracao: medidor
+                .f64_histogram("busca.duracao")
+                .with_unit("s")
+                .with_description("Duração de uma busca, do pedido à resposta")
+                .with_boundaries(telemetria::BALDES_SEGUNDOS.to_vec())
+                .build(),
+            checagens: medidor
+                .u64_counter("busca.checagens")
+                .with_description("Checagens de permissão no OpenFGA, por decisão")
+                .build(),
+        }
+    }
 }
 
 const LIMITE_PADRAO: i64 = 20;
 const LIMITE_MAXIMO: i64 = 50;
+/// Erros de autorização seguidos que fazem a busca desistir (o "disjuntor").
+const ERROS_SEGUIDOS_MAX: u32 = 3;
 
 #[tokio::main]
 async fn main() {
@@ -76,7 +107,7 @@ async fn main() {
     let store_id = achar_store(&http, &openfga_url).await;
     let max_candidatos = env::var("MAX_CANDIDATOS").ok().and_then(|v| v.parse().ok()).unwrap_or(300);
 
-    let app = App { banco, http, openfga_url, store_id, max_candidatos };
+    let app = App { banco, http, openfga_url, store_id, max_candidatos, metricas: Metricas::new() };
     let rotas = Router::new()
         .route("/buscar", post(buscar))
         .route("/saude", get(|| async { "ok" }))
@@ -118,6 +149,7 @@ async fn buscar(
     let span = info_span!(
         "busca",
         otel.kind = "server",
+        otel.status_code = Empty,
         busca.filtros_usados = filtros_usados(&pedido),
         busca.limite = Empty,
         busca.candidatos = Empty,
@@ -128,9 +160,11 @@ async fn buscar(
         busca.registros_devolvidos = Empty,
         busca.tamanho_resultado = Empty,
         busca.resultado_vazio = Empty,
+        busca.interrompida = Empty,
     );
     let _ = span.set_parent(pai);
 
+    let inicio = Instant::now();
     async move {
         let limite = pedido.limite.unwrap_or(LIMITE_PADRAO).clamp(1, LIMITE_MAXIMO);
         let span = tracing::Span::current();
@@ -140,11 +174,12 @@ async fn buscar(
             warn!(erro = %erro, "falha na consulta ao banco");
             (StatusCode::INTERNAL_SERVER_ERROR, "falha na consulta".to_string())
         })?;
-        span.record("busca.candidatos", candidatos.len());
+        // `as u64`: o tracing grava `usize` como texto; convertido, o atributo vira número no trace.
+        span.record("busca.candidatos", candidatos.len() as u64);
 
         // A versão simples, de propósito: uma checagem por candidato, uma depois da outra.
         // Para quando já tem `limite` registros permitidos.
-        let (mut checados, mut negados, mut erros) = (0, 0, 0);
+        let (mut checados, mut negados, mut erros, mut erros_seguidos) = (0, 0, 0, 0);
         let mut permitidos = Vec::new();
         for registro in candidatos {
             if permitidos.len() as i64 >= limite {
@@ -152,25 +187,39 @@ async fn buscar(
             }
             checados += 1;
             match checar(&app, &pedido.usuario, registro.id).await {
-                Decisao::Permitido => permitidos.push(registro),
-                Decisao::Negado => negados += 1,
-                Decisao::Erro => erros += 1, // Fail closed: sem resposta da autorização, o registro não é devolvido.
+                Decisao::Permitido => { permitidos.push(registro); erros_seguidos = 0; }
+                Decisao::Negado => { negados += 1; erros_seguidos = 0; }
+                Decisao::Erro => { erros += 1; erros_seguidos += 1; } // Fail closed: o registro não é devolvido.
+            }
+            // Disjuntor: 3 erros seguidos = a autorização está fora. Sem ele, cada candidato esperaria o timeout de
+            // 2 s (medido na falha provocada: 15 checagens, 30 s, até o agente desistir). Com ele, a busca desiste
+            // em uns 6 s e diz por quê. Continua fail closed: nada é devolvido.
+            if erros_seguidos >= ERROS_SEGUIDOS_MAX {
+                span.record("busca.checados", checados);
+                span.record("busca.erros_autorizacao", erros);
+                span.record("busca.interrompida", true);
+                span.record("otel.status_code", "ERROR");
+                warn!(erros, checados, "autorização indisponível: busca interrompida, nada foi devolvido");
+                app.metricas.duracao.record(inicio.elapsed().as_secs_f64(), &[]);
+                return Err((StatusCode::SERVICE_UNAVAILABLE, "autorização indisponível".to_string()));
             }
         }
+        span.record("busca.interrompida", false);
 
         let resposta = Resposta { registros: permitidos };
         let tamanho = serde_json::to_vec(&resposta).map(|b| b.len()).unwrap_or(0);
         span.record("busca.checados", checados);
-        span.record("busca.permitidos", resposta.registros.len());
+        span.record("busca.permitidos", resposta.registros.len() as u64);
         span.record("busca.negados", negados);
         span.record("busca.erros_autorizacao", erros);
-        span.record("busca.registros_devolvidos", resposta.registros.len());
-        span.record("busca.tamanho_resultado", tamanho);
+        span.record("busca.registros_devolvidos", resposta.registros.len() as u64);
+        span.record("busca.tamanho_resultado", tamanho as u64);
         span.record("busca.resultado_vazio", resposta.registros.is_empty());
         if erros > 0 {
             warn!(erros, "a autorização falhou em algumas checagens; esses registros foram negados");
         }
         info!(devolvidos = resposta.registros.len(), checados, "busca concluída");
+        app.metricas.duracao.record(inicio.elapsed().as_secs_f64(), &[]);
         Ok(Json(resposta))
     }
     .instrument(span)
@@ -211,7 +260,7 @@ async fn consultar_banco(app: &App, pedido: &Pedido) -> Result<Vec<Registro>, sq
         sql.push(" ORDER BY atualizado_em DESC LIMIT ").push_bind(app.max_candidatos);
 
         let linhas: Vec<PgRow> = sql.build().fetch_all(&app.banco).await?;
-        tracing::Span::current().record("db.linhas", linhas.len());
+        tracing::Span::current().record("db.linhas", linhas.len() as u64);
         Ok(linhas
             .iter()
             .map(|l| Registro {
@@ -268,6 +317,7 @@ async fn checar(app: &App, usuario: &str, registro: i32) -> Decisao {
             Decisao::Erro => "erro",
         };
         tracing::Span::current().record("autorizacao.decisao", nome);
+        app.metricas.checagens.add(1, &[KeyValue::new("decisao", nome)]);
         decisao
     }
     .instrument(span)
