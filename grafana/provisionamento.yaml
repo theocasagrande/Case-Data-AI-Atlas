@@ -1,0 +1,7 @@
+# Carrega o painel do case no Grafana do container lgtm (o compose monta esta pasta lá dentro).
+apiVersion: 1
+providers:
+  - name: "Case Atlas"
+    type: file
+    options:
+      path: /case-atlas/paineis

@@ -1,0 +1,143 @@
+# Os alertas do case (ver estudo/aula 5 e o relatório): regras do Grafana Alerting, carregadas na subida do lgtm.
+# Cada regra: consulta (A) -> último valor (B) -> limite (C). O rótulo "severidade" diz se é página (acorda alguém)
+# ou aviso (vai para o canal); "equipe" diz quem recebe. Sem dados = OK (sem tarefas, nada a alertar).
+apiVersion: 1
+groups:
+  - orgId: 1
+    name: agente
+    folder: Case Atlas
+    interval: 30s
+    rules:
+      - uid: a1-tarefas-falhando
+        title: "A1: tarefas falhando"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # Fração de tarefas com falha em 10 min, só se houve pelo menos 20 tarefas na janela.
+              expr: >-
+                (sum(increase(agente_tarefas_total{resultado="falha"}[10m]))
+                / sum(increase(agente_tarefas_total[10m])))
+                and on() (sum(increase(agente_tarefas_total[10m])) >= 20)
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [0.05] } }]
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severidade: pagina, equipe: agente }
+        annotations:
+          summary: "Mais de 5% das tarefas falharam nos últimos 10 minutos (mínimo de 20 tarefas)."
+          roteiro: >-
+            1) No painel, veja o tipo_falha. 2) modelo_indisponivel: status da OpenRouter/provedor; se persistir,
+            troque MODELO. 3) modelo_recusou: chave ou crédito. 4) limite_voltas: mudou prompt ou modelo? Abra os
+            traces pelo trace_id dos logs de aviso.
+
+      - uid: a2-provedor-recusando
+        title: "A2: provedor recusando ou falhando"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # Fração das tentativas de chamada ao modelo que não voltaram 200 (429, 5xx, timeout) em 5 min.
+              expr: >-
+                sum(increase(agente_tentativas_total{codigo!="200"}[5m]))
+                / sum(increase(agente_tentativas_total[5m]))
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [0.10] } }]
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severidade: aviso, equipe: agente }
+        annotations:
+          summary: "Mais de 10% das tentativas de chamada ao modelo falharam em 5 minutos (o retry ainda esconde)."
+          roteiro: >-
+            1) Quadro "Tentativas por código". 2) 429: o volume subiu? Reduza a concorrência; confira o limite da conta.
+            3) 5xx/timeout: status do provedor; se persistir, troque o modelo. 4) Veja se as voltas já estão mais lentas.
+
+      - uid: a3-autorizacao-com-erro
+        title: "A3: autorização com erro"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 120, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # Checagens de permissão que deram erro (não "negado": erro) nos últimos 2 min.
+              expr: sum(increase(busca_checagens_total{decisao="erro"}[2m]))
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [5] } }]
+        for: 1m
+        noDataState: OK
+        execErrState: Error
+        labels: { severidade: pagina, equipe: plataforma }
+        annotations:
+          summary: "Checagens de permissão com erro: a busca está negando tudo (fail closed) e as respostas saem vazias."
+          roteiro: >-
+            1) O container do OpenFGA está de pé? 2) Se reiniciou, a store sumiu (fica na memória): recrie com
+            docker compose up -d --force-recreate dados busca. 3) Confira no painel que as checagens com erro zeraram.
+
+      - uid: a4-custo-disparou
+        title: "A4: custo projetado acima do orçamento"
+        condition: C
+        data:
+          - refId: A
+            relativeTimeRange: { from: 3600, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              instant: true
+              # Gasto da última hora, projetado para 24 h, em dólares.
+              expr: sum(increase(agente_custo_USD_total[1h])) * 24
+          - refId: B
+            datasourceUid: __expr__
+            model: { refId: B, type: reduce, expression: A, reducer: last }
+          - refId: C
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              expression: B
+              conditions: [{ evaluator: { type: gt, params: [5] } }]
+        for: 5m
+        noDataState: OK
+        execErrState: Error
+        labels: { severidade: aviso, equipe: orcamento }
+        annotations:
+          summary: "No ritmo da última hora, o gasto do dia passa de US$ 5."
+          roteiro: >-
+            Quadro "Tokens por minuto": subiu a entrada (buscas grandes, H2) ou a saída (respostas longas, H3)?
+            Abra as tarefas mais caras no Tempo.
