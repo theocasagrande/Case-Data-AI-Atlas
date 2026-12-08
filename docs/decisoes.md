@@ -15,10 +15,45 @@ Cada decisão em quatro linhas: o que foi decidido, por quê, o que mais foi con
 
 ## D2. Onde a telemetria é guardada e vista
 
-<!-- Escreva com as suas palavras: Grafana LGTM (um container com Tempo, Prometheus, Loki e Grafana). Por quê?
-     O que mais existe? O que se perde (ex.: não é para produção)? -->
+- **Decisão:** um container só, o Grafana LGTM (`grafana/otel-lgtm`), com o coletor OTLP, o Tempo (traces), o
+  Prometheus (métricas), o Loki (logs) e o Grafana. Os serviços mandam tudo por OTLP; o painel e os alertas são
+  arquivos no repositório, carregados quando o container sobe.
+- **Por quê:** quem avalia sobe tudo com um comando, sem conta em nenhum serviço. Os três sinais ficam na mesma tela:
+  do log se pula para o trace pelo `trace_id`. E como o envio é OTLP padrão, trocar o destino é mudar um endereço,
+  não o código.
+- **Considerado:** cada peça num container separado (Collector, Jaeger, Prometheus, Loki), que é mais perto de
+  produção mas tem cinco configurações; e um serviço pago (Grafana Cloud, Datadog, Honeycomb), que exige conta e chave.
+- **O que se perde:** não é para produção. Os dados ficam dentro do container (recriar apaga traces e métricas), não
+  há retenção configurada nem alta disponibilidade. Por isso a análise salva uma cópia dos traces em
+  `resultados/<rodada>-traces.json.gz`.
 
 ## D3. Checar a permissão registro a registro
 
-<!-- Escreva com as suas palavras: Check do OpenFGA por candidato, na primeira versão. Por quê? Quais alternativas
-     (BatchCheck, ListObjects, filtro no SQL)? O que se perde? -->
+- **Decisão:** a busca pega até 300 candidatos no Postgres (os filtros da pergunta, os mais recentes primeiro) e pergunta
+  ao OpenFGA, um por um, "este usuário pode ler este registro?" (`Check`), até juntar o limite pedido. Se a autorização
+  falha, o registro não é devolvido (fail closed); 3 erros seguidos e a busca desiste.
+- **Por quê:** é a versão mais simples e a mais fácil de medir. Cada checagem vira um span, então dá para ver quanto o
+  custo cresce com os candidatos (H4) antes de otimizar. O resultado: 2 ms por checagem, 1,6% do tempo da tarefa. Não
+  compensava otimizar antes de mexer no modelo.
+- **Considerado:** `BatchCheck` (várias checagens num pedido só: menos idas e voltas); `ListObjects` (o OpenFGA devolve
+  os ids que o usuário pode ver, e o SQL filtra por eles: bom com poucos registros por usuário, ruim com muitos); e
+  pôr a regra no SQL (uma coluna de time), que é o mais rápido mas espalha a regra de permissão pelo banco e deixa de
+  usar o serviço de autorização que o case pede.
+- **O que se perde:** a busca fica mais lenta quanto mais candidatos negados aparecem antes dos permitidos (o time
+  inbound, com 19% de permitidos, faz 41 checagens por busca), e um registro permitido que esteja depois dos 300
+  candidatos não aparece.
+
+## D4. O que a telemetria guarda (privacidade)
+
+- **Decisão:** a pergunta e a resposta: só o tamanho em caracteres e a categoria, nunca o texto. O usuário: só o time e
+  um pseudônimo (SHA-256 do id com um sal), nunca o id. Os filtros da busca: só os nomes (`cidade`, `etapa`), nunca
+  os valores.
+- **Por quê:** o texto de um CRM tem nomes de clientes, valores de negócios e dados pessoais, e telemetria é vista por
+  muito mais gente (e guardada por mais tempo) que o banco. Para explicar tempo e custo bastam tamanhos, tokens e
+  categorias. O pseudônimo ainda deixa ver que as tarefas lentas são do mesmo usuário, sem saber quem é; o time
+  explica as diferenças de permissão (H4).
+- **Considerado:** guardar o texto inteiro (ajuda a depurar uma resposta ruim); guardar com mascaramento (frágil: um
+  nome escapa); não guardar nem o usuário (perde a ligação entre tarefas do mesmo usuário).
+- **O que se perde:** não dá para ler o que o modelo respondeu, então a qualidade da resposta não foi medida (o que
+  piorou na melhoria fica como suposição). Com o sal, quem tem acesso ao ambiente consegue refazer o pseudônimo; em
+  produção, o sal seria um segredo.
