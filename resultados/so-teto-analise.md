@@ -88,21 +88,25 @@ O custo médio da volta também inclui a saída, que é a H3: nas faixas do meio
 
 ### H3: respostas longas deixam a chamada lenta
 
-| Tokens de saída da volta | Voltas | Duração p50 | Duração p90 | ms por token de saída (p50) |
-|---|---|---|---|---|
-| até 50 tokens | 33 | 1.12 s | 1.33 s | 43.9 |
-| 51 a 200 | 11 | 2.03 s | 2.59 s | 21.1 |
-| 201 a 500 | 13 | 6.38 s | 6.83 s | 16.3 |
+| Tokens de saída da volta | Voltas | Saída média | Duração p50 | Duração p90 | ms por token, sem a parte fixa (p50) |
+|---|---|---|---|---|---|
+| até 50 tokens | 33 | 26 | 1.12 s | 1.33 s | 12.8 |
+| 51 a 200 | 11 | 104 | 2.03 s | 2.59 s | 13.2 |
+| 201 a 500 | 13 | 369 | 6.38 s | 6.83 s | 14.0 |
 
 Fonte: spans `volta` (duração menos `volta.tempo_espera_ms`, `gen_ai.usage.output_tokens`).
 
+"Sem a parte fixa" = (duração − 0.76 s) ÷ tokens de saída. Os 0.76 s são o tempo de uma chamada que não escreve nada (rede, fila, leitura da conversa), a parte fixa da reta abaixo. Sem descontá-los, as voltas curtas parecem muito mais lentas por token. Nas voltas curtas este valor oscila mais, porque a parte fixa varia uns décimos de segundo de uma volta para outra.
+
 **A regra** (reta: duração da volta ≈ parte fixa + ms por token × tokens de saída)
 
-| Voltas usadas | Voltas | Parte fixa | ms por token de saída | R² |
-|---|---|---|---|---|
-| Todas | 57 | 0.76 s (± 0.08) | 13.8 ms (± 0.4) | 0.99 |
-| Nível 1 | 57 | 0.76 s (± 0.08) | 13.8 ms (± 0.4) | 0.99 |
-| Todas, com a entrada mantida igual | 57 | 0.73 s (± 0.09) | 13.6 ms (± 0.5) | 0.99 |
+| Voltas usadas | Voltas | Parte fixa | ms por token de saída | Efeito de mil tokens de entrada | R² |
+|---|---|---|---|---|---|
+| Todas | 57 | 0.76 s (± 0.08) | 13.8 ms (± 0.4) | — | 0.99 |
+| Nível 1 | 57 | 0.76 s (± 0.08) | 13.8 ms (± 0.4) | — | 0.99 |
+| Todas, com a entrada mantida igual | 57 | 0.73 s (± 0.09) | 13.6 ms (± 0.5) | +0.06 s (± 0.09) | 0.99 |
+
+A última linha põe a entrada na mesma reta: o valor por token de saída quase não muda, e a coluna "efeito de mil tokens de entrada" mostra quanto a entrada soma ao tempo com a saída mantida igual. Para comparar o peso das duas: a saída das voltas vai de 22 a 400 tokens (p10 a p90), o que dá 5.2 s de diferença; a entrada vai de 286 a 1560 tokens, o que dá +0.08 s. O tempo da volta é decidido pela saída.
 
 ### H4: muitos candidatos deixam a busca lenta (checagens uma a uma)
 
@@ -114,15 +118,17 @@ Fonte: spans `volta` (duração menos `volta.tempo_espera_ms`, `gen_ai.usage.out
 
 Reta: duração da busca ≈ 10.2 ms + 1.93 ms (± 0.11) por checagem (R² = 0.97, 39 buscas).
 
-| Time do usuário | Buscas | Checagens médias | Checados que eram permitidos | Duração média da busca | ms por checagem |
+| Time do usuário | Buscas | Checagens médias | Checados que eram permitidos | Duração média da busca | ms por checagem, sem a parte fixa |
 |---|---|---|---|---|---|
-| enterprise | 4 | 24 | 38% | 54 ms | 2.19 |
-| inbound | 6 | 20 | 24% | 47 ms | 2.33 |
-| parcerias | 4 | 20 | 29% | 47 ms | 2.31 |
-| vendas_rj | 9 | 45 | 37% | 98 ms | 2.19 |
-| vendas_sp | 16 | 36 | 47% | 81 ms | 2.27 |
+| enterprise | 4 | 24 | 38% | 54 ms | 1.77 |
+| inbound | 6 | 20 | 24% | 47 ms | 1.82 |
+| parcerias | 4 | 20 | 29% | 47 ms | 1.82 |
+| vendas_rj | 9 | 45 | 37% | 98 ms | 1.97 |
+| vendas_sp | 16 | 36 | 47% | 81 ms | 1.98 |
 
 Fonte: spans `busca` (duração, `busca.checados`) e `usuario.time` do span `tarefa`.
+
+"Sem a parte fixa" = soma de (duração − 10.2 ms) ÷ soma das checagens do time. Os 10.2 ms são a parte da busca que não depende das checagens (pedido, banco, resposta), a parte fixa da reta acima.
 
 ### H5: 5 tarefas ao mesmo tempo esbarram no limite (429) e esperam
 

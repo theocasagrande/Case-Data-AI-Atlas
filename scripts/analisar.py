@@ -372,23 +372,41 @@ def relatorio(tarefas, rodada, base=None):
     for t in tarefas:
         for v in t["voltas_info"]:
             grupos[faixa(v["saida"], [50, 200, 500], nomes)].append(v)
-    L += [tabela(["Tokens de saída da volta", "Voltas", "Duração p50", "Duração p90", "ms por token de saída (p50)"],
-                 [[nome, len(g), ms(pct([v["ms"] - v["espera_ms"] for v in g], 50)),
+    # A parte fixa vem da reta com todas as voltas (a tabela "a regra" abaixo). Dividir a duração inteira pelos tokens
+    # inflaria as voltas curtas: numa volta de 20 tokens, quase todo o tempo é a parte fixa.
+    fixa_ms = reta([[v["saida"] for v in todas]], [dur(v) for v in todas])[0][0] * 1000
+    L += [tabela(["Tokens de saída da volta", "Voltas", "Saída média", "Duração p50", "Duração p90",
+                  "ms por token, sem a parte fixa (p50)"],
+                 [[nome, len(g), f"{media([v['saida'] for v in g]):.0f}",
+                   ms(pct([v["ms"] - v["espera_ms"] for v in g], 50)),
                    ms(pct([v["ms"] - v["espera_ms"] for v in g], 90)),
-                   f"{pct([(v['ms'] - v['espera_ms']) / max(v['saida'], 1) for v in g], 50):.1f}"]
+                   f"{pct([(v['ms'] - v['espera_ms'] - fixa_ms) / max(v['saida'], 1) for v in g], 50):.1f}"]
                   for nome in nomes if (g := grupos[nome])]),
-          "", "Fonte: spans `volta` (duração menos `volta.tempo_espera_ms`, `gen_ai.usage.output_tokens`).", ""]
+          "", "Fonte: spans `volta` (duração menos `volta.tempo_espera_ms`, `gen_ai.usage.output_tokens`).", "",
+          f"\"Sem a parte fixa\" = (duração − {fixa_ms / 1000:.2f} s) ÷ tokens de saída. Os {fixa_ms / 1000:.2f} s são o "
+          "tempo de uma chamada que não escreve nada (rede, fila, leitura da conversa), a parte fixa da reta abaixo. "
+          "Sem descontá-los, as voltas curtas parecem muito mais lentas por token. Nas voltas curtas este valor oscila "
+          "mais, porque a parte fixa varia uns décimos de segundo de uma volta para outra.", ""]
     linhas = []
     for nome, filtro in [("Todas", lambda t: True)] + [(f"Nível {n}", lambda t, n=n: t["nivel"] == n) for n in niveis]:
         vs = [v for t in tarefas if filtro(t) for v in t["voltas_info"]]
         c, m, r2 = reta([[v["saida"] for v in vs]], [dur(v) for v in vs])
         linhas.append([nome, len(vs), f"{c[0]:.2f} s (± {m[0]:.2f})", f"{c[1] * 1000:.1f} ms (± {m[1] * 1000:.1f})",
-                       f"{r2:.2f}"])
+                       "—", f"{r2:.2f}"])
     c, m, r2 = reta([[v["saida"] for v in todas], [v["entrada"] for v in todas]], [dur(v) for v in todas])
     linhas.append(["Todas, com a entrada mantida igual", len(todas), f"{c[0]:.2f} s (± {m[0]:.2f})",
-                   f"{c[1] * 1000:.1f} ms (± {m[1] * 1000:.1f})", f"{r2:.2f}"])
+                   f"{c[1] * 1000:.1f} ms (± {m[1] * 1000:.1f})", f"{c[2] * 1000:+.2f} s (± {m[2] * 1000:.2f})",
+                   f"{r2:.2f}"])
+    s10, s90 = pct([v["saida"] for v in todas], 10), pct([v["saida"] for v in todas], 90)
+    e10, e90 = pct([v["entrada"] for v in todas], 10), pct([v["entrada"] for v in todas], 90)
     L += ["**A regra** (reta: duração da volta ≈ parte fixa + ms por token × tokens de saída)", "",
-          tabela(["Voltas usadas", "Voltas", "Parte fixa", "ms por token de saída", "R²"], linhas), ""]
+          tabela(["Voltas usadas", "Voltas", "Parte fixa", "ms por token de saída", "Efeito de mil tokens de entrada",
+                  "R²"], linhas), "",
+          "A última linha põe a entrada na mesma reta: o valor por token de saída quase não muda, e a coluna \"efeito de "
+          "mil tokens de entrada\" mostra quanto a entrada soma ao tempo com a saída mantida igual. Para comparar o "
+          f"peso das duas: a saída das voltas vai de {s10:.0f} a {s90:.0f} tokens (p10 a p90), o que dá "
+          f"{(s90 - s10) * c[1]:.1f} s de diferença; a entrada vai de {e10:.0f} a {e90:.0f} tokens, o que dá "
+          f"{(e90 - e10) * c[2]:+.2f} s. O tempo da volta é decidido pela saída.", ""]
 
     L += ["### H4: muitos candidatos deixam a busca lenta (checagens uma a uma)", ""]
     nomes = ["até 10 checagens", "11 a 50", "51 a 150", "mais de 150"]
@@ -400,21 +418,26 @@ def relatorio(tarefas, rodada, base=None):
                  [[nome, len(g), ms(pct([b["ms"] for b in g], 50)), ms(pct([b["ms"] for b in g], 90)),
                    ms(max(b["ms"] for b in g))] for nome in nomes if (g := grupos[nome])]), ""]
     bs = [b for t in tarefas for b in t["buscas_info"]]
+    fixa_busca = 0.0
     if bs:
         c, m, r2 = reta([[b["checados"] for b in bs]], [b["ms"] for b in bs])
+        fixa_busca = c[0]
         L += [f"Reta: duração da busca ≈ {c[0]:.1f} ms + {c[1]:.2f} ms (± {m[1]:.2f}) por checagem (R² = {r2:.2f}, "
               f"{len(bs)} buscas).", ""]
     grupos = defaultdict(list)
     for t in tarefas:
         grupos[t["time"]] += t["buscas_info"]
     L += [tabela(["Time do usuário", "Buscas", "Checagens médias", "Checados que eram permitidos",
-                  "Duração média da busca", "ms por checagem"],
+                  "Duração média da busca", "ms por checagem, sem a parte fixa"],
                  [[time_, len(g), f"{media([b['checados'] for b in g]):.0f}",
                    f"{sum(b['permitidos'] for b in g) / max(sum(b['checados'] for b in g), 1):.0%}",
                    ms(media([b["ms"] for b in g])),
-                   f"{sum(b['ms'] for b in g) / max(sum(b['checados'] for b in g), 1):.2f}"]
+                   f"{sum(b['ms'] - fixa_busca for b in g) / max(sum(b['checados'] for b in g), 1):.2f}"]
                   for time_, g in sorted(grupos.items()) if g]),
-          "", "Fonte: spans `busca` (duração, `busca.checados`) e `usuario.time` do span `tarefa`.", ""]
+          "", "Fonte: spans `busca` (duração, `busca.checados`) e `usuario.time` do span `tarefa`.", "",
+          f"\"Sem a parte fixa\" = soma de (duração − {fixa_busca:.1f} ms) ÷ soma das checagens do time. Os "
+          f"{fixa_busca:.1f} ms são a parte da busca que não depende das checagens (pedido, banco, resposta), a parte "
+          "fixa da reta acima.", ""]
 
     L += ["### H5: 5 tarefas ao mesmo tempo esbarram no limite (429) e esperam", ""]
     L += [tabela(["Nível", "Tentativas", "Respostas 429", "Tarefas que esperaram", "Espera total",
