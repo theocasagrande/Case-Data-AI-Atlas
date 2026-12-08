@@ -60,7 +60,9 @@ desiste) baixou para 8 s.
 Como o tempo é o modelo escrevendo, pedi respostas curtas no prompt e pus um teto de 400 tokens de saída. Em A-B-A,
 nas mesmas 80 perguntas do nível 1, o p50 caiu de 6,34 para 3,37 s (−47%), o p95 de 18,3 para 6,4 s, e o custo de
 US$ 0,49 para 0,34 por mil tarefas (−30%). Sem a melhoria de novo (`antes2`), voltou a 6,2 s: o ganho é da mudança,
-não do provedor.
+não do provedor. O custo caiu porque o token de saída custa 4 vezes o de entrada: no `antes`, a saída era só 18% dos
+tokens, mas 49% do custo. Com a melhoria, o custo da saída caiu 57% e o da entrada só 5% (`depois-analise.md`,
+seções 4 e 6).
 
 A ablação mostrou que a instrução fez o trabalho; o teto sozinho cortou 38% das respostas no meio. O que piorou: as
 respostas ficaram 68% mais curtas, o modelo passou a pedir menos registros (de 20 para 14) e as perguntas curtas
