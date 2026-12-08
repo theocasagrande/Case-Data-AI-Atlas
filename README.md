@@ -9,34 +9,103 @@ com dados, por que algumas tarefas demoram e custam caro.
 
 ## Como rodar
 
-Precisa de Docker Desktop (ou Docker Engine com o plugin compose) e de uma chave da OpenRouter. O primeiro build
-compila os serviços em Rust e leva uns 5 a 10 minutos; depois disso, tudo sobe em menos de 1 minuto.
+Precisa de Git, do Docker Desktop **aberto** (ou Docker Engine com o plugin compose) e de uma chave da OpenRouter
+(https://openrouter.ai/keys) com alguns centavos de crédito. O primeiro build compila os serviços em Rust: uns 4 minutos,
+mais o download das imagens. Depois disso, tudo sobe em menos de 1 minuto.
 
-1. Copie `.env.example` para `.env` e preencha `OPENROUTER_API_KEY`. `MODELO` é opcional (padrão `openai/gpt-4o-mini`).
-2. `docker compose up -d --build` sobe tudo: gera os dados, carrega as permissões e liga a busca e o agente.
-3. Uma tarefa de teste:
-   ```bash
-   curl -s localhost:8082/tarefa -H 'content-type: application/json'      -d '{"usuario":"u03","pergunta":"Quais negócios em negociação temos em São Paulo?"}'
-   ```
-   A resposta traz o `trace_id`: no Grafana (http://localhost:3000), Explore → Tempo → cole o id.
-4. Teste de permissão (nenhum usuário recebe registro privado de outro time; sai com erro se receber):
-   `docker compose run --rm --no-deps dados python verificar_permissoes.py`
-5. Carga e análise (cerca de 15 minutos e uns 8 centavos de dólar por rodada):
-   ```bash
-   docker compose run --rm scripts carga.py --rodada antes --niveis 1,5 --por-categoria 10
-   docker compose run --rm scripts analisar.py --rodada antes
-   ```
-   A análise fica em `resultados/antes-analise.md`. Para comparar duas rodadas:
-   `docker compose run --rm scripts analisar.py --rodada depois --comparar antes`.
+Os comandos estão em duas versões: **macOS/Linux** (terminal) e **Windows** (PowerShell). Quando há uma só, ela vale para
+os dois.
 
-A melhoria medida no case (respostas curtas e um teto de 400 tokens de saída) vem ligada. Para reproduzir a rodada
-"antes", suba o agente sem ela e rode a carga com outro nome de rodada:
+### 1. Baixar e configurar a chave
+
+macOS/Linux:
+
+```bash
+git clone https://github.com/theocasagrande/Case-Data-AI-Atlas.git
+cd Case-Data-AI-Atlas
+cp .env.example .env
+```
+
+Windows (PowerShell):
+
+```powershell
+git clone https://github.com/theocasagrande/Case-Data-AI-Atlas.git
+cd Case-Data-AI-Atlas
+Copy-Item .env.example .env
+```
+
+Abra o arquivo `.env` num editor e cole a sua chave depois de `OPENROUTER_API_KEY=`, sem espaços nem aspas. `MODELO`
+pode ficar vazio (o padrão é `openai/gpt-4o-mini`).
+
+### 2. Subir tudo
+
+```bash
+docker compose up -d --build
+```
+
+Isso gera os dados (5.000 registros, 50 usuários, 5 times), carrega as permissões no OpenFGA e liga a busca e o agente.
+
+### 3. Fazer uma pergunta
+
+macOS/Linux:
+
+```bash
+curl -s localhost:8082/tarefa -H 'content-type: application/json' -d '{"usuario":"u03","pergunta":"Quais negócios em negociação temos em São Paulo?"}'
+```
+
+Windows (PowerShell; o `curl` do PowerShell é outro programa, e as duas conversões para UTF-8 mantêm os acentos):
+
+```powershell
+$corpo = '{"usuario":"u03","pergunta":"Quais negócios em negociação temos em São Paulo?"}'
+$r = Invoke-WebRequest http://localhost:8082/tarefa -Method Post -ContentType 'application/json; charset=utf-8' -Body ([Text.Encoding]::UTF8.GetBytes($corpo)) -UseBasicParsing
+[Text.Encoding]::UTF8.GetString($r.RawContentStream.ToArray()) | ConvertFrom-Json
+```
+
+A resposta leva de 3 a 6 segundos e traz o `trace_id`. Para ver o trace: abra http://localhost:3000, menu **Explore**,
+escolha **Tempo** e cole o id. O painel do case está em http://localhost:3000/d/case-atlas.
+
+### 4. Teste de permissão (uns 2 minutos)
+
+Confere que nenhum dos 50 usuários recebe um registro privado de outro time (sai com erro se receber):
+
+```bash
+docker compose run --rm --no-deps dados python verificar_permissoes.py
+```
+
+### 5. Carga e análise (cerca de 15 minutos e uns 8 centavos de dólar)
+
+```bash
+docker compose run --rm scripts carga.py --rodada minha --niveis 1,5 --por-categoria 10
+docker compose run --rm scripts analisar.py --rodada minha
+```
+
+A análise fica em `resultados/minha-analise.md`. As rodadas do case (`antes`, `depois`, `antes2`) já estão em
+`resultados/`; para comparar a sua com uma delas:
+
+```bash
+docker compose run --rm scripts analisar.py --rodada minha --comparar antes
+```
+
+Para um teste rápido (16 tarefas, uns 2 minutos), troque `--por-categoria 10` por `--por-categoria 1`.
+
+### Reproduzir o "antes" da melhoria
+
+A melhoria medida no case (respostas curtas e um teto de 400 tokens de saída) vem ligada. Para subir o agente sem ela:
+
+macOS/Linux:
 
 ```bash
 RESPOSTAS_ENXUTAS=0 MAX_TOKENS_RESPOSTA=0 docker compose up -d agente
 ```
 
-No PowerShell: `$env:RESPOSTAS_ENXUTAS="0"; $env:MAX_TOKENS_RESPOSTA="0"; docker compose up -d agente`.
+Windows (PowerShell):
+
+```powershell
+$env:RESPOSTAS_ENXUTAS="0"; $env:MAX_TOKENS_RESPOSTA="0"; docker compose up -d agente
+```
+
+Depois rode a carga com outro nome de rodada. Para religar a melhoria, rode `docker compose up -d agente` num terminal
+novo.
 
 ### Painel, alertas e demonstração
 
