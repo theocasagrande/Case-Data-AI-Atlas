@@ -110,6 +110,16 @@ Fonte: spans `volta` (duração menos `volta.tempo_espera_ms`, `gen_ai.usage.out
 
 A última linha põe a entrada na mesma reta: o valor por token de saída quase não muda, e a coluna "efeito de mil tokens de entrada" mostra quanto a entrada soma ao tempo com a saída mantida igual. Para comparar o peso das duas: a saída das voltas vai de 22 a 191 tokens (p10 a p90), o que dá 2.1 s de diferença; a entrada vai de 347 a 1261 tokens, o que dá -0.01 s. O tempo da volta é decidido pela saída.
 
+**De onde vem o custo** (entrada × US$ 0,15 por milhão de tokens, metade no cache; saída × US$ 0,60)
+
+| Tarefas | Quantas | Tokens de entrada por tarefa | Tokens de saída por tarefa | Saída, em % dos tokens | Custo da entrada (por mil tarefas) | Custo da saída (por mil tarefas) | Saída, em % do custo |
+|---|---|---|---|---|---|---|---|
+| Nível 1 | 80 | 1659 | 167 | 9% | US$ 0.242 | US$ 0.100 | 29% |
+| Nível 5 | 80 | 1692 | 169 | 9% | US$ 0.234 | US$ 0.101 | 30% |
+| Todas | 160 | 1676 | 168 | 9% | US$ 0.238 | US$ 0.101 | 30% |
+
+O token de saída custa 4 vezes o de entrada: por isso a saída pesa no custo muito mais do que no número de tokens. A entrada (H2) ganha no volume, a saída (H3) no preço.
+
 ### H4: muitos candidatos deixam a busca lenta (checagens uma a uma)
 
 | Checagens na busca | Buscas | Duração p50 | Duração p90 | Máx |
@@ -183,6 +193,8 @@ Fonte: spans `volta` (`volta.provedor`, duração, `gen_ai.usage.output_tokens`)
 | 1 | Busca p90 | 146 ms | 127 ms | -13% |
 | 1 | Modelo p50 | 6.12 s | 3.19 s | -48% |
 | 1 | Custo médio | US$ 0.00049 | US$ 0.00034 | -30% |
+| 1 | Custo da entrada (por tarefa) | US$ 0.00026 | US$ 0.00024 | -5% |
+| 1 | Custo da saída (por tarefa) | US$ 0.00023 | US$ 0.00010 | -57% |
 | 1 | Tokens de saída médios | 390 | 167 | -57% |
 | 1 | Tamanho médio da resposta (caracteres) | 1276 | 407 | -68% |
 | 1 | Respostas cortadas pelo teto | 0% | 0% | +0 p.p. |
@@ -193,6 +205,8 @@ Fonte: spans `volta` (`volta.provedor`, duração, `gen_ai.usage.output_tokens`)
 | 5 | Busca p90 | 184 ms | 129 ms | -30% |
 | 5 | Modelo p50 | 6.23 s | 3.03 s | -51% |
 | 5 | Custo médio | US$ 0.00050 | US$ 0.00034 | -33% |
+| 5 | Custo da entrada (por tarefa) | US$ 0.00025 | US$ 0.00023 | -7% |
+| 5 | Custo da saída (por tarefa) | US$ 0.00025 | US$ 0.00010 | -60% |
 | 5 | Tokens de saída médios | 420 | 169 | -60% |
 | 5 | Tamanho médio da resposta (caracteres) | 1333 | 422 | -68% |
 | 5 | Respostas cortadas pelo teto | 0% | 0% | +0 p.p. |

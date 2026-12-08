@@ -108,6 +108,15 @@ Fonte: spans `volta` (duração menos `volta.tempo_espera_ms`, `gen_ai.usage.out
 
 A última linha põe a entrada na mesma reta: o valor por token de saída quase não muda, e a coluna "efeito de mil tokens de entrada" mostra quanto a entrada soma ao tempo com a saída mantida igual. Para comparar o peso das duas: a saída das voltas vai de 22 a 400 tokens (p10 a p90), o que dá 5.2 s de diferença; a entrada vai de 286 a 1560 tokens, o que dá +0.08 s. O tempo da volta é decidido pela saída.
 
+**De onde vem o custo** (entrada × US$ 0,15 por milhão de tokens, metade no cache; saída × US$ 0,60)
+
+| Tarefas | Quantas | Tokens de entrada por tarefa | Tokens de saída por tarefa | Saída, em % dos tokens | Custo da entrada (por mil tarefas) | Custo da saída (por mil tarefas) | Saída, em % do custo |
+|---|---|---|---|---|---|---|---|
+| Nível 1 | 24 | 1851 | 283 | 13% | US$ 0.240 | US$ 0.170 | 41% |
+| Todas | 24 | 1851 | 283 | 13% | US$ 0.240 | US$ 0.170 | 41% |
+
+O token de saída custa 4 vezes o de entrada: por isso a saída pesa no custo muito mais do que no número de tokens. A entrada (H2) ganha no volume, a saída (H3) no preço.
+
 ### H4: muitos candidatos deixam a busca lenta (checagens uma a uma)
 
 | Checagens na busca | Buscas | Duração p50 | Duração p90 | Máx |

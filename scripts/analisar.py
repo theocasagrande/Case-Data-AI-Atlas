@@ -216,6 +216,14 @@ def reta(colunas, y):
     return coef, margem, r2
 
 
+def custo_partes(tarefas):
+    """Custo da entrada e da saída, somando as voltas: tokens × preço do modelo (a mesma conta do `volta.custo`)."""
+    vs = [v for t in tarefas for v in t["voltas_info"]]
+    entrada = sum((v["entrada"] - v["cache"]) * PRECO_ENTRADA + v["cache"] * PRECO_ENTRADA_CACHE for v in vs)
+    saida = sum(v["saida"] * PRECO_SAIDA for v in vs)
+    return entrada, saida, sum(v["entrada"] for v in vs), sum(v["saida"] for v in vs)
+
+
 def faixa(x, limites, nomes):
     for limite, nome in zip(limites, nomes):
         if x <= limite:
@@ -408,6 +416,21 @@ def relatorio(tarefas, rodada, base=None):
           f"{(s90 - s10) * c[1]:.1f} s de diferença; a entrada vai de {e10:.0f} a {e90:.0f} tokens, o que dá "
           f"{(e90 - e10) * c[2]:+.2f} s. O tempo da volta é decidido pela saída.", ""]
 
+    linhas = []
+    for nome, ts in [(f"Nível {n}", [t for t in tarefas if t["nivel"] == n]) for n in niveis] + [("Todas", tarefas)]:
+        if not ts:
+            continue
+        ce, cs, te, tsai = custo_partes(ts)
+        linhas.append([nome, len(ts), f"{te / len(ts):.0f}", f"{tsai / len(ts):.0f}", f"{tsai / max(te + tsai, 1):.0%}",
+                       f"US$ {ce / len(ts) * 1000:.3f}", f"US$ {cs / len(ts) * 1000:.3f}",
+                       f"{cs / max(ce + cs, 1e-12):.0%}"])
+    L += ["**De onde vem o custo** (entrada × US$ 0,15 por milhão de tokens, metade no cache; saída × US$ 0,60)", "",
+          tabela(["Tarefas", "Quantas", "Tokens de entrada por tarefa", "Tokens de saída por tarefa",
+                  "Saída, em % dos tokens", "Custo da entrada (por mil tarefas)", "Custo da saída (por mil tarefas)",
+                  "Saída, em % do custo"], linhas), "",
+          "O token de saída custa 4 vezes o de entrada: por isso a saída pesa no custo muito mais do que no número de "
+          "tokens. A entrada (H2) ganha no volume, a saída (H3) no preço.", ""]
+
     L += ["### H4: muitos candidatos deixam a busca lenta (checagens uma a uma)", ""]
     nomes = ["até 10 checagens", "11 a 50", "51 a 150", "mais de 150"]
     grupos = defaultdict(list)
@@ -499,6 +522,10 @@ def relatorio(tarefas, rodada, base=None):
                 linhas.append([n, nome, ms(va), ms(vd), f"{(vd - va) / va:+.0%}" if va else "-"])
             ca, cd = media([t["custo"] for t in a]), media([t["custo"] for t in d])
             linhas.append([n, "Custo médio", usd(ca), usd(cd), f"{(cd - ca) / ca:+.0%}" if ca else "-"])
+            pa, pd = custo_partes(a), custo_partes(d)
+            for nome, i in (("Custo da entrada (por tarefa)", 0), ("Custo da saída (por tarefa)", 1)):
+                va, vd = pa[i] / len(a), pd[i] / len(d)
+                linhas.append([n, nome, usd(va), usd(vd), f"{(vd - va) / va:+.0%}" if va else "-"])
             for nome, chave in (("Tokens de saída médios", "tokens_saida"),
                                 ("Tamanho médio da resposta (caracteres)", "resposta_caracteres")):
                 va, vd = media([t[chave] for t in a]), media([t[chave] for t in d])
