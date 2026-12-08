@@ -39,9 +39,8 @@ Cada decisão em quatro linhas: o que foi decidido, por quê, o que mais foi con
   os ids que o usuário pode ver, e o SQL filtra por eles: bom com poucos registros por usuário, ruim com muitos); e
   pôr a regra no SQL (uma coluna de time), que é o mais rápido mas espalha a regra de permissão pelo banco e deixa de
   usar o serviço de autorização que o case pede.
-- **O que se perde:** a busca fica mais lenta quanto mais candidatos negados aparecem antes dos permitidos (o time
-  inbound, com 19% de permitidos, faz 41 checagens por busca), e um registro permitido que esteja depois dos 300
-  candidatos não aparece.
+- **O que se perde:** a busca fica mais lenta quanto mais candidatos negados aparecem antes dos permitidos (cada
+  checagem soma uns 2 ms), e um registro permitido que esteja depois dos 300 candidatos não aparece.
 
 ## D4. O que a telemetria guarda (privacidade)
 

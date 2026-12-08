@@ -86,6 +86,13 @@ A análise fica em `resultados/minha-analise.md`. As rodadas do case (`antes`, `
 docker compose run --rm scripts analisar.py --rodada minha --comparar antes
 ```
 
+A melhoria inteira (por que foi escolhida, o efeito em A-B-A, onde o tempo e o custo caíram, a ablação e o que piorou)
+está em `resultados/melhoria.md`. Para gerar de novo a partir dos traces salvos:
+
+```bash
+docker compose run --rm scripts melhoria.py
+```
+
 Para um teste rápido (16 tarefas, uns 2 minutos), troque `--por-categoria 10` por `--por-categoria 1`.
 
 ### Reproduzir o "antes" da melhoria
