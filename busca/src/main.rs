@@ -154,8 +154,6 @@ async fn buscar(
         busca.limite = Empty,
         busca.candidatos = Empty,
         busca.checados = Empty,
-        busca.permitidos = Empty,
-        busca.negados = Empty,
         busca.erros_autorizacao = Empty,
         busca.registros_devolvidos = Empty,
         busca.tamanho_resultado = Empty,
@@ -179,7 +177,7 @@ async fn buscar(
 
         // A versão simples, de propósito: uma checagem por candidato, uma depois da outra.
         // Para quando já tem `limite` registros permitidos.
-        let (mut checados, mut negados, mut erros, mut erros_seguidos) = (0, 0, 0, 0);
+        let (mut checados, mut erros, mut erros_seguidos) = (0, 0, 0);
         let mut permitidos = Vec::new();
         for registro in candidatos {
             if permitidos.len() as i64 >= limite {
@@ -188,7 +186,7 @@ async fn buscar(
             checados += 1;
             match checar(&app, &pedido.usuario, registro.id).await {
                 Decisao::Permitido => { permitidos.push(registro); erros_seguidos = 0; }
-                Decisao::Negado => { negados += 1; erros_seguidos = 0; }
+                Decisao::Negado => { erros_seguidos = 0; }
                 Decisao::Erro => { erros += 1; erros_seguidos += 1; } // Fail closed: o registro não é devolvido.
             }
             // Disjuntor: 3 erros seguidos = a autorização está fora. Sem ele, cada candidato esperaria o timeout de
@@ -209,8 +207,6 @@ async fn buscar(
         let resposta = Resposta { registros: permitidos };
         let tamanho = serde_json::to_vec(&resposta).map(|b| b.len()).unwrap_or(0);
         span.record("busca.checados", checados);
-        span.record("busca.permitidos", resposta.registros.len() as u64);
-        span.record("busca.negados", negados);
         span.record("busca.erros_autorizacao", erros);
         span.record("busca.registros_devolvidos", resposta.registros.len() as u64);
         span.record("busca.tamanho_resultado", tamanho as u64);
