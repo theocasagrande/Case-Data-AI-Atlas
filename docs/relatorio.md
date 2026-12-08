@@ -33,6 +33,6 @@ qualidade se manteve (não medi).
 Em 7 dias, 99% das tarefas sem falha e 95% em até 10 s (hoje o p95 é 7 s); em 1 dia, até US$ 0,002 por tarefa (hoje
 US$ 0,00034). O A1 acorda o time do agente com mais de 5% de tarefas falhando em 10 minutos; o A2 avisa com mais de
 10% das chamadas ao modelo falhando, antes de o usuário sentir; o A3 acorda a plataforma com mais de 5 checagens com
-erro em 2 minutos, porque aí a tarefa "dá certo" com uma resposta vazia. Os scripts em Python ficam fora do sistema medido (D1). Gastei _ horas. O Claude Code escreveu a maior parte do código,
+erro em 2 minutos, porque aí a tarefa "dá certo" com uma resposta vazia. Os scripts em Python ficam fora do sistema medido (D1). Gastei cerca de 19 horas no total. O Claude Code escreveu a maior parte do código,
 explicando cada parte, e me ajudou com a teoria; eu decidi o que medir, as hipóteses e a leitura dos resultados, e
 conferi lendo os traces e questionando a análise.
