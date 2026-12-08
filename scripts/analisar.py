@@ -21,6 +21,8 @@ import httpx
 
 TEMPO = os.environ.get("TEMPO_URL", "http://localhost:3200")
 PASTA = "/resultados" if os.path.isdir("/resultados") else "resultados"
+LIMITE_GRATUITO = 20  # chamadas por minuto de um modelo gratuito na OpenRouter (H5)
+REPETICAO = ("antes", "antes2")  # a mesma carga, rodada duas vezes sem mudar nada (H6)
 
 # Preço do openai/gpt-4o-mini na OpenRouter, em US$ por token. Serve só para separar o custo de uma volta em
 # "entrada" e "saída" (a OpenRouter devolve o total, em `volta.custo`); a análise confere que a soma bate com ele.
@@ -151,8 +153,9 @@ def resumir(registro, trace):
         "trace_kb": len(gzip.compress(json.dumps(trace).encode("utf-8"))) / 1024,
         "buscas_info": [{"ms": b["ms"], "checados": b["attr"].get("busca.checados") or 0,
                          "candidatos": b["attr"].get("busca.candidatos") or 0,
-                         "permitidos": b["attr"].get("busca.permitidos") or 0,
-                         "erros": b["attr"].get("busca.erros_autorizacao") or 0} for b in buscas],
+                         "erros": b["attr"].get("busca.erros_autorizacao") or 0,
+                         "limite": b["attr"].get("busca.limite") or 0,
+                         "devolvidos": b["attr"].get("busca.registros_devolvidos") or 0} for b in buscas],
     }
 
 
@@ -245,7 +248,7 @@ ETAPAS = [
 ]
 
 
-def relatorio(tarefas, rodada, base=None):
+def relatorio(tarefas, rodada, base=None, repeticao=None):
     niveis = sorted({t["nivel"] for t in tarefas})
     por_nivel = {n: [t for t in tarefas if t["nivel"] == n] for n in niveis}
     L = [f"# Análise da rodada `{rodada}`", "",
@@ -441,52 +444,94 @@ def relatorio(tarefas, rodada, base=None):
                  [[nome, len(g), ms(pct([b["ms"] for b in g], 50)), ms(pct([b["ms"] for b in g], 90)),
                    ms(max(b["ms"] for b in g))] for nome in nomes if (g := grupos[nome])]), ""]
     bs = [b for t in tarefas for b in t["buscas_info"]]
-    fixa_busca = 0.0
     if bs:
         c, m, r2 = reta([[b["checados"] for b in bs]], [b["ms"] for b in bs])
-        fixa_busca = c[0]
         L += [f"Reta: duração da busca ≈ {c[0]:.1f} ms + {c[1]:.2f} ms (± {m[1]:.2f}) por checagem (R² = {r2:.2f}, "
-              f"{len(bs)} buscas).", ""]
-    grupos = defaultdict(list)
-    for t in tarefas:
-        grupos[t["time"]] += t["buscas_info"]
-    L += [tabela(["Time do usuário", "Buscas", "Checagens médias", "Checados que eram permitidos",
-                  "Duração média da busca", "ms por checagem, sem a parte fixa"],
-                 [[time_, len(g), f"{media([b['checados'] for b in g]):.0f}",
-                   f"{sum(b['permitidos'] for b in g) / max(sum(b['checados'] for b in g), 1):.0%}",
-                   ms(media([b["ms"] for b in g])),
-                   f"{sum(b['ms'] - fixa_busca for b in g) / max(sum(b['checados'] for b in g), 1):.2f}"]
-                  for time_, g in sorted(grupos.items()) if g]),
-          "", "Fonte: spans `busca` (duração, `busca.checados`) e `usuario.time` do span `tarefa`.", "",
-          f"\"Sem a parte fixa\" = soma de (duração − {fixa_busca:.1f} ms) ÷ soma das checagens do time. Os "
-          f"{fixa_busca:.1f} ms são a parte da busca que não depende das checagens (pedido, banco, resposta), a parte "
-          "fixa da reta acima.", ""]
+              f"{len(bs)} buscas).", "",
+              "Fonte: spans `busca` (duração, `busca.checados`). O peso da busca no tempo da tarefa está na seção 2 "
+              "(linha \"Busca (no serviço)\", coluna \"% do total\").", ""]
 
     L += ["### H5: 5 tarefas ao mesmo tempo esbarram no limite (429) e esperam", ""]
-    L += [tabela(["Nível", "Tentativas", "Respostas 429", "Tarefas que esperaram", "Espera total",
-                  "Duração p50 de uma volta"],
-                 [[n, sum(t["tentativas"] for t in ts), sum(t["respostas_429"] for t in ts),
+    def por_minuto(ts):
+        duracao_min = (max(t["inicio"] + t["total_ms"] / 1000 for t in ts) - min(t["inicio"] for t in ts)) / 60
+        return sum(t["tentativas"] for t in ts) / duracao_min
+
+    L += [tabela(["Nível", "Tentativas", "Chamadas por minuto", "Respostas 429", "Tarefas que esperaram",
+                  "Espera total", "Duração p50 de uma volta"],
+                 [[n, sum(t["tentativas"] for t in ts), f"{por_minuto(ts):.0f}", sum(t["respostas_429"] for t in ts),
                    sum(1 for t in ts if t["espera_ms"] > 0), ms(sum(t["espera_ms"] for t in ts)),
                    ms(pct([v["ms"] for t in ts for v in t["voltas_info"]], 50))] for n, ts in por_nivel.items()]),
           "", "Fonte: span `tarefa` (`tarefa.tentativas`, `tarefa.respostas_429`, `tarefa.tempo_espera_ms`) e spans "
-          "`volta`.", "",
+          "`volta`. Chamadas por minuto: tentativas do nível ÷ tempo do início da primeira tarefa ao fim da última.",
+          ""]
+    total_429 = sum(t["respostas_429"] for t in tarefas)
+    maior = max(por_minuto(ts) for ts in por_nivel.values())
+    if total_429 == 0:
+        L += [f"Com o modelo pago, o limite de chamadas do provedor é alto e não foi atingido: nenhuma resposta 429, e "
+              f"a espera foi 0% do tempo. Um modelo gratuito da OpenRouter aceita {LIMITE_GRATUITO} chamadas por "
+              f"minuto; com as {maior:.0f} do nível mais alto, ele passaria do limite e a espera pesaria no tempo. No "
+              "custo, não: uma chamada recusada com 429 não é cobrada. Não testamos com um modelo gratuito porque o uso "
+              "real é com modelo pago.", ""]
+    else:
+        L += [f"{total_429} respostas 429: a espera está na coluna \"Espera total\" e no span `tarefa` "
+              "(`tarefa.tempo_espera_ms`). Uma chamada recusada não é cobrada: o 429 pesa no tempo, não no custo.", ""]
+    L += [
           "Cuidado: os níveis rodam um depois do outro (" + "; ".join(
               f"nível {n}: {time.strftime('%H:%M', time.gmtime(min(t['inicio'] for t in ts)))} a "
               f"{time.strftime('%H:%M', time.gmtime(max(t['inicio'] for t in ts)))} UTC" for n, ts in por_nivel.items())
           + "), então uma diferença entre eles pode ser o provedor mudando no tempo (H6). A tabela da H3 por nível "
           "mostra a velocidade por token de cada um.", ""]
 
-    L += ["### H6: o provedor varia", ""]
-    grupos = defaultdict(list)
-    for t in tarefas:
-        for v in t["voltas_info"]:
-            grupos[v["provedor"]].append(v)
-    L += [tabela(["Provedor", "Voltas", "Duração p50", "Duração p90", "Máx", "ms por token de saída (p50)"],
-                 [[p, len(g), ms(pct([v["ms"] for v in g], 50)), ms(pct([v["ms"] for v in g], 90)),
-                   ms(max(v["ms"] for v in g)), f"{pct([v['ms'] / max(v['saida'], 1) for v in g], 50):.1f}"]
-                  for p, g in sorted(grupos.items())]),
-          "", "Fonte: spans `volta` (`volta.provedor`, duração, `gen_ai.usage.output_tokens`). Mesmo modelo, "
-          "mesmas perguntas: a diferença entre p50 e p90 é a variação que não depende de nós.", ""]
+    L += ["### H6: a velocidade do provedor muda com o tempo, e a mesma carga leva tempos diferentes", ""]
+    if repeticao:
+        r1, r2 = repeticao
+        nomes_r = (r1["rodada"], r2["rodada"])
+
+        def hora(ts):
+            return time.strftime("%H:%M", time.gmtime(min(t["inicio"] for t in ts)))
+
+        def regra(ts):
+            vs = [v for t in ts for v in t["voltas_info"]]
+            c, _, _ = reta([[v["saida"] for v in vs]], [v["ms"] for v in vs])
+            return c
+
+        linhas = []
+        for n in sorted({t["nivel"] for t in r1["tarefas"]} & {t["nivel"] for t in r2["tarefas"]}):
+            a = [t for t in r1["tarefas"] if t["nivel"] == n]
+            b = [t for t in r2["tarefas"] if t["nivel"] == n]
+            ra, rb = regra(a), regra(b)
+            curtas = [[v["ms"] for t in ts for v in t["voltas_info"] if v["saida"] <= 50] for ts in (a, b)]
+            medidas = [
+                ("Começou às (UTC)", hora(a), hora(b), None, None),
+                ("Tarefa, p50", ms(pct([t["total_ms"] for t in a], 50)), ms(pct([t["total_ms"] for t in b], 50)),
+                 pct([t["total_ms"] for t in a], 50), pct([t["total_ms"] for t in b], 50)),
+                ("Tarefa, p90", ms(pct([t["total_ms"] for t in a], 90)), ms(pct([t["total_ms"] for t in b], 90)),
+                 pct([t["total_ms"] for t in a], 90), pct([t["total_ms"] for t in b], 90)),
+                ("Tarefa, média", ms(media([t["total_ms"] for t in a])), ms(media([t["total_ms"] for t in b])),
+                 media([t["total_ms"] for t in a]), media([t["total_ms"] for t in b])),
+                ("Tokens de saída por tarefa", f"{media([t['tokens_saida'] for t in a]):.0f}",
+                 f"{media([t['tokens_saida'] for t in b]):.0f}", media([t["tokens_saida"] for t in a]),
+                 media([t["tokens_saida"] for t in b])),
+                ("Volta curta (até 50 tokens), p50", ms(pct(curtas[0], 50)), ms(pct(curtas[1], 50)),
+                 pct(curtas[0], 50), pct(curtas[1], 50)),
+                ("Parte fixa de cada volta (regra da H3)", ms(ra[0]), ms(rb[0]), ra[0], rb[0]),
+                ("ms por token de saída (regra da H3)", f"{ra[1]:.1f}", f"{rb[1]:.1f}", ra[1], rb[1]),
+            ]
+            for nome, ta, tb, va, vb in medidas:
+                linhas.append([n, nome, ta, tb, f"{(vb - va) / va:+.0%}" if va else ""])
+        provedores = sorted({v["provedor"] for r in repeticao for t in r["tarefas"] for v in t["voltas_info"]})
+        L += [f"A mesma carga rodou duas vezes, sem mudar nada: `{nomes_r[0]}` e `{nomes_r[1]}` (mesmas perguntas, "
+              "mesmos usuários, mesmo código e mesmo modelo). A diferença entre as duas vem do que não controlamos: a "
+              "velocidade do provedor e o modelo escrever um pouco mais ou menos (a mesma pergunta não gera a mesma "
+              "resposta duas vezes). Ela é a margem de erro de qualquer comparação entre rodadas.", "",
+              tabela(["Nível", "Medida", nomes_r[0], nomes_r[1], "Variação"], linhas), "",
+              f"Fonte: spans `tarefa` e `volta` de `{nomes_r[0]}` e `{nomes_r[1]}`. Quem atendeu as voltas "
+              f"(`volta.provedor`): {', '.join(provedores)}. Onde a saída quase não mudou (nível 5), a diferença de "
+              "tempo é a velocidade do provedor naquele momento: o ms por token caiu. Volta curta: a chamada em que o modelo quase "
+              "não escreve, então o tempo dela é quase só a parte fixa (rede, fila e leitura).", ""]
+    else:
+        L += ["Para testar, rode a mesma carga duas vezes sem mudar nada, com os nomes `antes` e `antes2`, e "
+              "gere esta análise de novo: a diferença entre as duas é a variação do provedor.", ""]
 
     # 5. Piores casos
     L += ["## 5. Piores casos (abra o trace_id no Grafana: Explore → Tempo → TraceQL/busca por ID)", ""]
@@ -597,7 +642,12 @@ if __name__ == "__main__":
     args = p.parse_args()
     atual = carregar(args.rodada)
     base = carregar(args.comparar) if args.comparar else None
-    texto = relatorio(atual["tarefas"], args.rodada, base)
+    # H6: a mesma carga rodada duas vezes (antes e antes2), se as duas existirem.
+    repeticao = None
+    if all(os.path.exists(f"{PASTA}/{r}.jsonl") for r in REPETICAO):
+        ja = {d["rodada"]: d for d in (atual, base) if d}
+        repeticao = tuple(ja.get(r) or carregar(r) for r in REPETICAO)
+    texto = relatorio(atual["tarefas"], args.rodada, base, repeticao)
     with open(f"{PASTA}/{args.rodada}-analise.md", "w", encoding="utf-8") as f:
         f.write(texto + "\n")
     print(texto)

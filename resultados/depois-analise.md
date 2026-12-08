@@ -130,36 +130,45 @@ O token de saída custa 4 vezes o de entrada: por isso a saída pesa no custo mu
 
 Reta: duração da busca ≈ 11.9 ms + 2.08 ms (± 0.10) por checagem (R² = 0.87, 260 buscas).
 
-| Time do usuário | Buscas | Checagens médias | Checados que eram permitidos | Duração média da busca | ms por checagem, sem a parte fixa |
-|---|---|---|---|---|---|
-| enterprise | 46 | 23 | 33% | 61 ms | 2.13 |
-| inbound | 30 | 36 | 19% | 87 ms | 2.10 |
-| parcerias | 38 | 25 | 25% | 63 ms | 2.03 |
-| vendas_rj | 62 | 28 | 35% | 71 ms | 2.12 |
-| vendas_sp | 84 | 23 | 44% | 58 ms | 2.02 |
-
-Fonte: spans `busca` (duração, `busca.checados`) e `usuario.time` do span `tarefa`.
-
-"Sem a parte fixa" = soma de (duração − 11.9 ms) ÷ soma das checagens do time. Os 11.9 ms são a parte da busca que não depende das checagens (pedido, banco, resposta), a parte fixa da reta acima.
+Fonte: spans `busca` (duração, `busca.checados`). O peso da busca no tempo da tarefa está na seção 2 (linha "Busca (no serviço)", coluna "% do total").
 
 ### H5: 5 tarefas ao mesmo tempo esbarram no limite (429) e esperam
 
-| Nível | Tentativas | Respostas 429 | Tarefas que esperaram | Espera total | Duração p50 de uma volta |
-|---|---|---|---|---|---|
-| 1 | 190 | 0 | 0 | 0 ms | 1.11 s |
-| 5 | 190 | 0 | 0 | 0 ms | 1.12 s |
+| Nível | Tentativas | Chamadas por minuto | Respostas 429 | Tarefas que esperaram | Espera total | Duração p50 de uma volta |
+|---|---|---|---|---|---|---|
+| 1 | 190 | 39 | 0 | 0 | 0 ms | 1.11 s |
+| 5 | 190 | 185 | 0 | 0 | 0 ms | 1.12 s |
 
-Fonte: span `tarefa` (`tarefa.tentativas`, `tarefa.respostas_429`, `tarefa.tempo_espera_ms`) e spans `volta`.
+Fonte: span `tarefa` (`tarefa.tentativas`, `tarefa.respostas_429`, `tarefa.tempo_espera_ms`) e spans `volta`. Chamadas por minuto: tentativas do nível ÷ tempo do início da primeira tarefa ao fim da última.
+
+Com o modelo pago, o limite de chamadas do provedor é alto e não foi atingido: nenhuma resposta 429, e a espera foi 0% do tempo. Um modelo gratuito da OpenRouter aceita 20 chamadas por minuto; com as 185 do nível mais alto, ele passaria do limite e a espera pesaria no tempo. No custo, não: uma chamada recusada com 429 não é cobrada. Não testamos com um modelo gratuito porque o uso real é com modelo pago.
 
 Cuidado: os níveis rodam um depois do outro (nível 1: 19:04 a 19:09 UTC; nível 5: 19:10 a 19:11 UTC), então uma diferença entre eles pode ser o provedor mudando no tempo (H6). A tabela da H3 por nível mostra a velocidade por token de cada um.
 
-### H6: o provedor varia
+### H6: a velocidade do provedor muda com o tempo, e a mesma carga leva tempos diferentes
 
-| Provedor | Voltas | Duração p50 | Duração p90 | Máx | ms por token de saída (p50) |
-|---|---|---|---|---|---|
-| OpenAI | 380 | 1.11 s | 2.87 s | 5.97 s | 28.5 |
+A mesma carga rodou duas vezes, sem mudar nada: `antes` e `antes2` (mesmas perguntas, mesmos usuários, mesmo código e mesmo modelo). A diferença entre as duas vem do que não controlamos: a velocidade do provedor e o modelo escrever um pouco mais ou menos (a mesma pergunta não gera a mesma resposta duas vezes). Ela é a margem de erro de qualquer comparação entre rodadas.
 
-Fonte: spans `volta` (`volta.provedor`, duração, `gen_ai.usage.output_tokens`). Mesmo modelo, mesmas perguntas: a diferença entre p50 e p90 é a variação que não depende de nós.
+| Nível | Medida | antes | antes2 | Variação |
+|---|---|---|---|---|
+| 1 | Começou às (UTC) | 18:50 | 19:13 |  |
+| 1 | Tarefa, p50 | 6.34 s | 6.24 s | -2% |
+| 1 | Tarefa, p90 | 14.88 s | 15.87 s | +7% |
+| 1 | Tarefa, média | 7.63 s | 8.11 s | +6% |
+| 1 | Tokens de saída por tarefa | 390 | 439 | +12% |
+| 1 | Volta curta (até 50 tokens), p50 | 1.28 s | 1.22 s | -5% |
+| 1 | Parte fixa de cada volta (regra da H3) | 983 ms | 935 ms | -5% |
+| 1 | ms por token de saída (regra da H3) | 13.2 | 13.0 | -1% |
+| 5 | Começou às (UTC) | 19:01 | 19:25 |  |
+| 5 | Tarefa, p50 | 6.38 s | 5.49 s | -14% |
+| 5 | Tarefa, p90 | 16.35 s | 14.81 s | -9% |
+| 5 | Tarefa, média | 8.73 s | 7.84 s | -10% |
+| 5 | Tokens de saída por tarefa | 420 | 416 | -1% |
+| 5 | Volta curta (até 50 tokens), p50 | 1.34 s | 1.28 s | -4% |
+| 5 | Parte fixa de cada volta (regra da H3) | 910 ms | 936 ms | +3% |
+| 5 | ms por token de saída (regra da H3) | 15.3 | 13.2 | -14% |
+
+Fonte: spans `tarefa` e `volta` de `antes` e `antes2`. Quem atendeu as voltas (`volta.provedor`): OpenAI. Onde a saída quase não mudou (nível 5), a diferença de tempo é a velocidade do provedor naquele momento: o ms por token caiu. Volta curta: a chamada em que o modelo quase não escreve, então o tempo dela é quase só a parte fixa (rede, fila e leitura).
 
 ## 5. Piores casos (abra o trace_id no Grafana: Explore → Tempo → TraceQL/busca por ID)
 
