@@ -35,6 +35,15 @@ function Link-Trace([string]$traceId) {
     return "$GRAFANA/explore?schemaVersion=1&panes=" + [uri]::EscapeDataString($painel)
 }
 
+# Os logs da tarefa no Loki (do agente e da busca), pelo trace_id. Janela de 1 hora: o botão "Related logs" do trace
+# procura só entre o início e o fim exatos do trace e perde o log "tarefa concluída", escrito no último instante.
+function Link-Logs([string]$traceId) {
+    $painel = '{"a":{"datasource":"loki","queries":[{"refId":"A","datasource":{"type":"loki","uid":"loki"},' +
+              '"expr":"{service_name=~\"agente|busca\"} | trace_id=\"' + $traceId + '\""}],' +
+              '"range":{"from":"now-1h","to":"now"}}}'
+    return "$GRAFANA/explore?schemaVersion=1&panes=" + [uri]::EscapeDataString($painel)
+}
+
 function Tarefa([string]$usuario, [string]$pergunta, [string]$categoria = "demo") {
     $inicio = Get-Date
     $r = Enviar-Json "$AGENTE/tarefa" @{ usuario = $usuario; pergunta = $pergunta; categoria = $categoria }
@@ -92,6 +101,9 @@ switch ($passo) {
         Write-Host ""
         Write-Host "Abra o trace (copie o link):"
         Write-Host (Link-Trace $r.trace_id)
+        Write-Host ""
+        Write-Host "Os logs desta tarefa, do agente e da busca (copie o link):"
+        Write-Host (Link-Logs $r.trace_id)
     }
     "dois-usuarios" {
         $filtros = @{ tipo = "negocio"; etapa = "negociacao"; cidade = "São Paulo"; limite = 50 }
@@ -120,6 +132,9 @@ switch ($passo) {
         Write-Host ""
         Write-Host "Resposta do agente para u03:"
         Write-Host $respostas[0].resposta
+        Write-Host ""
+        Write-Host "O trace da tarefa do u03 (copie o link): as checagens com erro e busca.interrompida = true"
+        Write-Host (Link-Trace $respostas[0].trace_id)
         Write-Host ""
         Write-Host "As tarefas 'dão certo' (resultado ok), mas sem dados: o alerta de falhas (A1) não vê nada."
         Write-Host "No painel: 'Checagens de permissão por minuto' mostra erros. O alerta A3 fica Pendente em"
